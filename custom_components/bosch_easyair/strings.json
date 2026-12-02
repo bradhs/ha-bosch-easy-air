@@ -57,6 +57,16 @@
       }
     },
     "sensor": {
+      "hvac_action": {
+        "name": "HVAC action",
+        "state": {
+          "off": "Off",
+          "idle": "Idle",
+          "heating": "Heating",
+          "cooling": "Cooling",
+          "fan": "Fan"
+        }
+      },
       "temperature": {
         "name": "Temperature"
       },

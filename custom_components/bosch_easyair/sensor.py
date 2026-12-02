@@ -29,7 +29,20 @@ class BoschEasyAirSensorDescription(SensorEntityDescription):
     attributes_fn: Callable[[EasyAirThermostat], dict[str, Any]] | None = None
 
 
+HVAC_ACTIONS = ["off", "idle", "heating", "cooling", "fan"]
+
 SENSORS: tuple[BoschEasyAirSensorDescription, ...] = (
+    # The climate entity carries hvac_action as an attribute, and the logbook
+    # only records state changes, so a heat or cool call starting and ending
+    # never shows up in Activity. An enum sensor has no unit and no state
+    # class, so the logbook does record it: "HVAC action -> Heating".
+    BoschEasyAirSensorDescription(
+        key="hvac_action",
+        translation_key="hvac_action",
+        device_class=SensorDeviceClass.ENUM,
+        options=HVAC_ACTIONS,
+        value_fn=lambda device: device.hvac_action,
+    ),
     # Temperature and humidity are exposed as real sensors (not only as
     # climate attributes) so downstream integrations that pick inputs by
     # sensor domain and device class -- Thermal Comfort, statistics, the

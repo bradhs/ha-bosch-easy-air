@@ -366,11 +366,38 @@ class HvacActionTest(IsolatedAsyncioTestCase):
         self.assertEqual(await self._action("2", running), "heating")
         self.assertEqual(await self._action("1", running), "cooling")
 
-    async def test_auto_mode_cannot_name_a_running_call(self) -> None:
-        """Auto with a running stage is unknown, not fan, even with fanstatus."""
+    async def test_auto_mode_infers_direction_from_nearer_setpoint(self) -> None:
+        """Live case: Heat/Cool 70-75, room at 70, stage 1 is a heat call."""
         running = {"stage": "1", "power": "1", "fanstatus": "1"}
 
+        # Fixture setpoints are 75.0-65.0 (cool-heat); room_temp 70.0 is the
+        # exact midpoint, so widen to the live screenshot's 70/75 first.
+        client = PollingEasyAirClient()
+        client.device.update({"mode": "3", "temp": "75.0-70.0", "room_temp": "70.0"})
+        client.status = running
+        self.assertEqual(
+            (await client.async_get_thermostats())[0].hvac_action, "heating"
+        )
+
+        client.device.update({"room_temp": "76.5"})
+        self.assertEqual(
+            (await client.async_get_thermostats())[0].hvac_action, "cooling"
+        )
+
+    async def test_auto_mode_is_unknown_at_the_midpoint_or_without_temps(
+        self,
+    ) -> None:
+        """Equidistant or missing temperatures cannot name the call."""
+        running = {"stage": "1", "power": "1", "fanstatus": "1"}
+
+        # Fixture: 75-65 with room 70.0 -- exactly halfway.
         self.assertIsNone(await self._action("3", running))
+
+        client = PollingEasyAirClient()
+        client.device.update({"mode": "3"})
+        client.device.pop("room_temp")
+        client.status = running
+        self.assertIsNone((await client.async_get_thermostats())[0].hvac_action)
 
     async def test_idle_versus_fan_when_nothing_is_running(self) -> None:
         """With no call, fanstatus alone decides between idle and fan."""

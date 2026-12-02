@@ -26,6 +26,7 @@ Each thermostat on the account becomes one device with:
 | Entity | Reads | Writes |
 | --- | --- | --- |
 | `climate` | mode, action, current temperature, humidity, setpoints | mode, setpoints |
+| `sensor` HVAC action | off / idle / heating / cooling / fan, as an enum | — |
 | `sensor` Temperature | `room_temp` in the thermostat's own unit (device class `temperature`) | — |
 | `sensor` Humidity | `humidity` in % (device class `humidity`) | — |
 | `sensor` Stage (diagnostic) | `stage` as a number, with `power` as an attribute | — |
@@ -35,6 +36,14 @@ Each thermostat on the account becomes one device with:
 Temperature and humidity are real sensors (not only climate attributes) so
 integrations that select inputs by sensor domain and device class — Thermal
 Comfort, the statistics helper, long-term statistics — can use them.
+
+*HVAC action* duplicates the climate entity's `hvac_action` as an enum sensor
+because the logbook only records state changes, not attributes: with it, a
+heat or cool call starting and ending shows up in Activity. In `auto` mode the
+payload does not say which way a running call is going, so the direction is
+inferred: a call only starts once the room reaches one setpoint, so the room
+is nearer the setpoint being served than the other. The climate entity's
+action uses the same inference.
 
 **`fanstatus` is the blower's running status, not the fan setting.** Live
 logbook data with the fan on auto shows it going `1` when a heat call starts
