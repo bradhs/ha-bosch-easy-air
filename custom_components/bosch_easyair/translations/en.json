@@ -51,6 +51,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "fan_running": {
+        "name": "Fan running"
+      }
+    },
     "sensor": {
       "temperature": {
         "name": "Temperature"

@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -51,18 +51,32 @@ SENSORS: tuple[BoschEasyAirSensorDescription, ...] = (
         value_fn=lambda device: device.humidity,
     ),
     # ``stage`` is the equipment stage field the cloud reports and that
-    # ``_hvac_action`` already treats as "something is running" when non-zero.
-    # Its exact vocabulary (compressor stage, aux/emergency heat) has not been
-    # captured, so the raw value is surfaced as-is with no state class: a
-    # numeric-looking stage still gets a history timeline, and an unexpected
-    # non-numeric value cannot break the entity.
+    # ``_hvac_action`` treats as "something is running" when non-zero. Live
+    # data shows 0/1 so far; its full vocabulary (second compressor stage,
+    # aux/emergency heat) has not been captured, so no meaning is assigned.
+    # It is numeric so the history panel graphs it rather than drawing a
+    # timeline, and diagnostic so an unlabelled "Stage" stays off
+    # auto-generated dashboards. A value that does not parse reads as
+    # unknown rather than failing the state write.
     BoschEasyAirSensorDescription(
         key="stage",
         translation_key="stage",
-        value_fn=lambda device: device.stage,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: _as_int(device.stage),
         attributes_fn=lambda device: {"power": device.power},
     ),
 )
+
+
+def _as_int(value: str | None) -> int | None:
+    """Return ``value`` as an integer, or ``None`` if it is absent or not one."""
+    if value is None:
+        return None
+    try:
+        return int(float(value))
+    except ValueError:
+        return None
 
 
 async def async_setup_entry(
