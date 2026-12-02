@@ -28,21 +28,37 @@ Each thermostat on the account becomes one device with:
 | `climate` | mode, action, current temperature, humidity, setpoints | mode, setpoints |
 | `sensor` Temperature | `room_temp` in the thermostat's own unit (device class `temperature`) | — |
 | `sensor` Humidity | `humidity` in % (device class `humidity`) | — |
-| `sensor` Stage | `stage` as reported, with `power` as an attribute | — |
-| `switch` Fan circulation | `fanstatus` (`1` = on) | `/control/fan` |
+| `sensor` Stage (diagnostic) | `stage` as a number, with `power` as an attribute | — |
+| `binary_sensor` Fan running | `fanstatus` (`1` = blower running) | — |
+| `switch` Fan circulation | inferred fan setting, see below | `/control/fan` |
 
 Temperature and humidity are real sensors (not only climate attributes) so
 integrations that select inputs by sensor domain and device class — Thermal
 Comfort, the statistics helper, long-term statistics — can use them.
 
-The fan switch reads `fanstatus` as the mirror of the `fan` value written by
-`/control/fan`: on = continuous circulation, off = auto. If the status payload
-omits `fanstatus`, the switch reports unknown rather than guessing.
+**`fanstatus` is the blower's running status, not the fan setting.** Live
+logbook data with the fan on auto shows it going `1` when a heat call starts
+(`stage` `0` → `1`) and `0` when the call ends. That is the *Fan running*
+binary sensor.
 
-`stage` and `power` are surfaced raw. The captures show `stage`/`power` non-zero
-when equipment is running (see `_hvac_action`), but their full vocabulary —
-compressor stage vs. aux/emergency heat — has not been confirmed, so no
-meaning is assigned yet.
+The *Fan circulation* switch is the on/auto setting that `/control/fan`
+writes. The status payload never reports that setting back, so the switch
+state is the setting as last pinned down:
+
+- a write from the switch itself;
+- a poll with the blower stopped — the setting must be auto;
+- a poll with the blower running and no heat/cool call — the setting must be
+  on.
+
+A poll with the blower running *during* a call is consistent with either
+setting and leaves the state alone. The switch declares `assumed_state`, so
+Home Assistant renders separate on/off controls instead of a toggle. Until a
+poll or a write has pinned the setting down, the state is unknown.
+
+`stage` and `power` are surfaced raw. Live data shows `stage` `0`/`1` so far;
+the full vocabulary — second compressor stage, aux/emergency heat — has not
+been confirmed, so no meaning is assigned yet. Stage is a diagnostic entity
+so it stays off auto-generated dashboards.
 
 Current state:
 

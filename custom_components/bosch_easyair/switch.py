@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.switch import SwitchDeviceClass, SwitchEntity
+from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import BoschEasyAirDataUpdateCoordinator
@@ -26,39 +26,52 @@ async def async_setup_entry(
 
 
 class BoschEasyAirFanSwitch(BoschEasyAirEntity, SwitchEntity):
-    """Fan circulation on/off for an EasyAir thermostat.
+    """The fan setting: on (continuous circulation) or auto.
 
-    On maps to the BCC "fan on" setting (continuous circulation); off maps to
-    "auto" (the fan runs only with a heat or cool call). It drives the same
-    ``/control/fan`` endpoint the EasyAir app uses and reads its state from the
-    ``fanstatus`` status field; see ``api._fan_on`` for that mapping.
+    Writes go to the same ``/control/fan`` endpoint the EasyAir app uses.
+    Reads are the hard part: the status payload never reports the setting,
+    only ``fanstatus`` (whether the blower is running). So the state shown
+    here is the setting as last pinned down -- by a write from this entity, or
+    by ``api._fan_setting`` whenever a poll is unambiguous (blower stopped
+    means auto; blower running with no heat/cool call means on). A poll that
+    cannot tell leaves the state alone. ``assumed_state`` is set because the
+    state can be stale through a heat/cool call, and so Home Assistant shows
+    explicit on/off controls instead of a toggle that claims to know.
     """
 
     _attr_translation_key = "fan_circulation"
-    _attr_device_class = SwitchDeviceClass.SWITCH
+    _attr_assumed_state = True
 
     def __init__(
         self, coordinator: BoschEasyAirDataUpdateCoordinator, device_id: str
     ) -> None:
-        """Initialize the fan switch."""
+        """Initialize the fan switch from whatever the first poll pinned down."""
         super().__init__(coordinator, device_id, unique_id_suffix="fan")
+        self._setting = self._device.fan_setting
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Take the setting from the poll when it is unambiguous."""
+        device = self.coordinator.data.get(self._device_id)
+        if device is not None and device.fan_setting is not None:
+            self._setting = device.fan_setting
+        super()._handle_coordinator_update()
 
     @property
     def is_on(self) -> bool | None:
-        """Return whether fan circulation is on.
-
-        ``None`` (shown as unknown) when the status payload did not carry a
-        ``fanstatus`` value; the switch is still usable, it just cannot claim a
-        state it has not seen.
-        """
-        return self._device.fan_on
+        """Return the fan setting, or unknown if nothing has pinned it down."""
+        return self._setting
 
     @translate_api_errors
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn fan circulation on."""
+        """Set the fan to on (continuous circulation)."""
         await self.coordinator.async_set_fan(self._device_id, True)
+        self._setting = True
+        self.async_write_ha_state()
 
     @translate_api_errors
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Set the fan back to auto."""
         await self.coordinator.async_set_fan(self._device_id, False)
+        self._setting = False
+        self.async_write_ha_state()
