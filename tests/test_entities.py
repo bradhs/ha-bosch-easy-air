@@ -135,6 +135,25 @@ class SensorTest(TestCase):
         """Fields absent from the payload read as unknown."""
         self.assertIsNone(_sensor("humidity", _thermostat(humidity=None)).native_value)
 
+    def test_hvac_action_sensor_is_a_loggable_enum(self) -> None:
+        """No unit and no state class, so the logbook records its changes."""
+        entity = _sensor("hvac_action", _thermostat(hvac_action="heating"))
+
+        self.assertEqual(entity.device_class, SensorDeviceClass.ENUM)
+        self.assertIsNone(entity.state_class)
+        self.assertIsNone(entity.native_unit_of_measurement)
+        self.assertIsNone(entity.entity_category)
+        self.assertEqual(entity.native_value, "heating")
+        self.assertEqual(
+            entity.options, ["off", "idle", "heating", "cooling", "fan"]
+        )
+
+    def test_hvac_action_sensor_reports_unknown_when_undetermined(self) -> None:
+        """An auto-mode call the API could not name is unknown, not idle."""
+        self.assertIsNone(
+            _sensor("hvac_action", _thermostat(hvac_action=None)).native_value
+        )
+
 
 class FanRunningSensorTest(TestCase):
     """Verify the binary sensor reports the blower's running status."""

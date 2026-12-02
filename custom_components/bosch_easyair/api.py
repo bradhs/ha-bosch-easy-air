@@ -646,6 +646,7 @@ def _parse_thermostat(
         raise EasyAirError("BCC thermostat payload is missing gatewayId/device_id")
 
     cool_setpoint, heat_setpoint = _split_temp_pair(raw.get("temp"))
+    current_temperature = _first_float(raw.get("room_temp"), raw.get("roomTemp"))
     current_mode = BCC_TO_HVAC_MODE.get(_as_string(raw.get("mode")) or "")
     target_temperature = cool_setpoint
     if current_mode == "heat":
@@ -660,7 +661,7 @@ def _parse_thermostat(
         serial_number=device_id,
         firmware_version=_as_string(raw.get("firmware")),
         wifi_firmware_version=_as_string(raw.get("wifiFirmware")),
-        current_temperature=_first_float(raw.get("room_temp"), raw.get("roomTemp")),
+        current_temperature=current_temperature,
         target_temperature=target_temperature,
         target_temperature_low=heat_setpoint,
         target_temperature_high=cool_setpoint,
@@ -675,7 +676,13 @@ def _parse_thermostat(
         humidity=_as_int(raw.get("humidity")),
         temperature_unit=_temperature_unit(raw, fallback_temperature_unit),
         hvac_mode=current_mode,
-        hvac_action=_hvac_action(raw, current_mode),
+        hvac_action=_hvac_action(
+            raw,
+            current_mode,
+            current_temperature=current_temperature,
+            heat_setpoint=heat_setpoint,
+            cool_setpoint=cool_setpoint,
+        ),
         available_modes=["off", "cool", "heat", "auto"],
         raw=raw,
         fan_running=_fan_running(raw),
@@ -781,7 +788,14 @@ def _equipment_running(raw: Mapping[str, Any]) -> bool:
     return not (power in (None, "0") and stage in (None, "0"))
 
 
-def _hvac_action(raw: Mapping[str, Any], hvac_mode: str | None) -> str | None:
+def _hvac_action(
+    raw: Mapping[str, Any],
+    hvac_mode: str | None,
+    *,
+    current_temperature: float | None = None,
+    heat_setpoint: float | None = None,
+    cool_setpoint: float | None = None,
+) -> str | None:
     """Infer HVAC action from BCC status fields.
 
     ``fanstatus`` is the blower's *running* status, not the fan setting: live
@@ -790,12 +804,15 @@ def _hvac_action(raw: Mapping[str, Any], hvac_mode: str | None) -> str | None:
     a blower turning with no heat/cool call is fan circulation. During a call
     it is just a side effect of that call and is ignored here.
 
-    Returns ``None`` when the equipment is demonstrably running but the mode
-    cannot say *what* is running -- ``auto`` (the normal HEAT_COOL state for a
-    BCC110) or an unrecognized mode. No captured field distinguishes a heat
-    call from a cool call in auto, and reporting ``idle`` there would
-    contradict the ``power``/``stage`` evidence just checked, so an unknown
-    action is reported instead.
+    In ``auto`` (the normal HEAT_COOL state for a BCC110) no captured field
+    says whether a running call is heating or cooling, so it is inferred from
+    the temperatures: a call only starts once the room reaches one setpoint,
+    so the room is nearer the setpoint being served than the other one. That
+    holds for the whole call unless the deadband is narrower than the
+    thermostat's own swing. Returns ``None`` when the room sits exactly
+    halfway, when a temperature is missing, or for an unrecognized mode;
+    reporting ``idle`` there would contradict the ``power``/``stage`` evidence
+    just checked, so an unknown action is reported instead.
     """
     if hvac_mode == "off":
         return "off"
@@ -804,6 +821,28 @@ def _hvac_action(raw: Mapping[str, Any], hvac_mode: str | None) -> str | None:
     if hvac_mode == "heat":
         return "heating"
     if hvac_mode == "cool":
+        return "cooling"
+    if hvac_mode == "auto":
+        return _auto_call_direction(current_temperature, heat_setpoint, cool_setpoint)
+    return None
+
+
+def _auto_call_direction(
+    current_temperature: float | None,
+    heat_setpoint: float | None,
+    cool_setpoint: float | None,
+) -> str | None:
+    """Return ``heating``/``cooling`` for a running auto-mode call, or ``None``.
+
+    See :func:`_hvac_action` for why the nearer setpoint is the one in use.
+    """
+    if None in (current_temperature, heat_setpoint, cool_setpoint):
+        return None
+    to_heat = abs(current_temperature - heat_setpoint)
+    to_cool = abs(current_temperature - cool_setpoint)
+    if to_heat < to_cool:
+        return "heating"
+    if to_cool < to_heat:
         return "cooling"
     return None
 
