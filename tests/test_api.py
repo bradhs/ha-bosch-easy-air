@@ -290,35 +290,92 @@ class SetFanTest(IsolatedAsyncioTestCase):
 class StatusFieldParsingTest(IsolatedAsyncioTestCase):
     """Verify the status fields surfaced by the sensor and switch platforms."""
 
-    async def test_fan_stage_and_power_are_parsed_from_status(self) -> None:
-        """fanstatus, stage and power ride through to the thermostat state."""
+    async def _parse(self, status: dict[str, Any]) -> EasyAirThermostat:
+        """Return the thermostat parsed from a cool-mode poll with ``status``."""
         client = PollingEasyAirClient()
-        client.status = {"fanstatus": "1", "stage": "2", "power": "1"}
+        client.status = status
+        return (await client.async_get_thermostats())[0]
 
-        thermostat = (await client.async_get_thermostats())[0]
+    async def test_stage_and_power_ride_through(self) -> None:
+        """stage and power are surfaced as reported."""
+        thermostat = await self._parse({"stage": "2", "power": "1"})
 
-        self.assertTrue(thermostat.fan_on)
         self.assertEqual(thermostat.stage, "2")
         self.assertEqual(thermostat.power, "1")
 
-    async def test_fan_zero_is_off(self) -> None:
-        """fanstatus "0" is a known off state, not an unknown one."""
-        client = PollingEasyAirClient()
-        client.status = {"fanstatus": "0"}
+    async def test_fanstatus_is_the_running_status(self) -> None:
+        """fanstatus maps to fan_running 1:1, unknown when absent."""
+        self.assertTrue((await self._parse({"fanstatus": "1"})).fan_running)
+        self.assertFalse((await self._parse({"fanstatus": "0"})).fan_running)
+        self.assertIsNone((await self._parse({})).fan_running)
 
-        thermostat = (await client.async_get_thermostats())[0]
+    async def test_fan_setting_is_auto_when_blower_is_stopped(self) -> None:
+        """A stopped blower can only mean the fan setting is auto."""
+        thermostat = await self._parse({"fanstatus": "0", "stage": "0"})
 
-        self.assertFalse(thermostat.fan_on)
+        self.assertFalse(thermostat.fan_setting)
+
+    async def test_fan_setting_is_on_when_blower_runs_with_no_call(self) -> None:
+        """A blower running with nothing else on can only mean fan on."""
+        thermostat = await self._parse({"fanstatus": "1", "stage": "0", "power": "0"})
+
+        self.assertTrue(thermostat.fan_setting)
+        self.assertEqual(thermostat.hvac_action, "fan")
+
+    async def test_fan_setting_is_unknown_during_a_call(self) -> None:
+        """Live logbook case: fan on auto, heat call, fanstatus follows stage.
+
+        The blower runs either way during a call, so the setting cannot be
+        read off this poll and the action must not be reported as ``fan``.
+        """
+        thermostat = await self._parse({"fanstatus": "1", "stage": "1", "power": "1"})
+
+        self.assertTrue(thermostat.fan_running)
+        self.assertIsNone(thermostat.fan_setting)
+        self.assertEqual(thermostat.hvac_action, "cooling")
 
     async def test_missing_fields_are_none(self) -> None:
         """A payload without the fields yields unknown rather than a guess."""
-        client = PollingEasyAirClient()
+        thermostat = await self._parse({})
 
-        thermostat = (await client.async_get_thermostats())[0]
-
-        self.assertIsNone(thermostat.fan_on)
+        self.assertIsNone(thermostat.fan_running)
+        self.assertIsNone(thermostat.fan_setting)
         self.assertIsNone(thermostat.stage)
         self.assertIsNone(thermostat.power)
+        self.assertEqual(thermostat.hvac_action, "idle")
+
+
+class HvacActionTest(IsolatedAsyncioTestCase):
+    """Verify the action inferred from mode plus the running fields."""
+
+    async def _action(self, mode: str, status: dict[str, Any]) -> str | None:
+        """Return the hvac_action parsed for BCC ``mode`` with ``status``."""
+        client = PollingEasyAirClient()
+        client.device["mode"] = mode
+        client.status = status
+        return (await client.async_get_thermostats())[0].hvac_action
+
+    async def test_off_mode_is_off_regardless_of_fields(self) -> None:
+        """Off wins even if the payload still shows a blower turning."""
+        self.assertEqual(await self._action("0", {"fanstatus": "1"}), "off")
+
+    async def test_running_equipment_follows_the_mode(self) -> None:
+        """Heat and cool modes name what a running stage is doing."""
+        running = {"stage": "1", "power": "1", "fanstatus": "1"}
+
+        self.assertEqual(await self._action("2", running), "heating")
+        self.assertEqual(await self._action("1", running), "cooling")
+
+    async def test_auto_mode_cannot_name_a_running_call(self) -> None:
+        """Auto with a running stage is unknown, not fan, even with fanstatus."""
+        running = {"stage": "1", "power": "1", "fanstatus": "1"}
+
+        self.assertIsNone(await self._action("3", running))
+
+    async def test_idle_versus_fan_when_nothing_is_running(self) -> None:
+        """With no call, fanstatus alone decides between idle and fan."""
+        self.assertEqual(await self._action("3", {"stage": "0", "fanstatus": "0"}), "idle")
+        self.assertEqual(await self._action("3", {"stage": "0", "fanstatus": "1"}), "fan")
 
 
 class SetHvacModeTest(IsolatedAsyncioTestCase):
